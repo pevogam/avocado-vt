@@ -584,12 +584,10 @@ class TestGraph(object):
             config.parse_dict(params)
         config.parse_str(restriction)
         config.parse_file(param.ovrwrt_file("objects"))
-        for d in config.iter_params():
-            variant_config = copy.copy(config)
-            variant_config.parse_str("only " + d["name"])
-
-            test_object = object_class(suffix, variant_config)
-            test_object.regenerate_params()
+        for variant in config.get_params_gen():
+            test_object = object_class(
+                suffix, config.select(variant), variant.get_dict()
+            )
             # TODO: consider generator as performance option also for flat and composite objects
             test_objects += [test_object]
 
@@ -656,29 +654,16 @@ class TestGraph(object):
             config.parse_dict(params)
         config.parse_str(vm_restriction)
         config.parse_file(param.vms_ovrwrt_file())
-        for i, d in enumerate(config.iter_params()):
-            variant_config = copy.copy(config)
-            test_object = object_class(suffix, variant_config)
-
-            if category == "vms":
-                variant_config.parse_str("only " + d["name"])
-            elif category == "nets":
-                # TODO: joined variants do not support follow-up restrictions to generalize this to nets,
-                # this includes stacked vm-specific restrictions or any other join-generic such
-                test_object.dict_index = i
-            # TODO: the Cartesian parser does not support checkpoint dictionaries
-            # test_object.recipe = param.get_parser()
-            # test_object.recipe.parse_dict(d)
-            test_object.regenerate_params()
+        for variant in config.get_params_gen():
+            test_object = object_class(
+                suffix, config.select(variant), variant.get_dict()
+            )
             test_object.update_restrs(component_restrs)
             # apply only_vm restrictions for nets during runtime (after initial parsing)
             if category == "nets":
                 for key, object_restriction in test_object.restrs.items():
                     if object_restriction and key in test_object.id:
-                        filtered_objects = TestGraph().get_objects_by_restr(
-                            object_restriction, subset=[test_object]
-                        )
-                        if len(filtered_objects) == 0:
+                        if not variant.matches(object_restriction):
                             raise EmptyCartesianProduct(
                                 f"{test_object} parsed with incompatible "
                                 f"{key} restriction"
@@ -808,7 +793,10 @@ class TestGraph(object):
                 image_suffix = f"{image_name}_{vm.suffix}"
                 config = param.get_parser()
                 config.parse_dict(vm.params.object_params(image_name))
-                image = ImageObject(image_suffix, config)
+                variant = next(config.get_params_gen())
+                image = ImageObject(
+                    image_suffix, config.select(variant), variant.get_dict()
+                )
                 test_objects.append(image)
                 vm.components.append(image)
                 image.composites.append(vm)
@@ -900,12 +888,8 @@ class TestGraph(object):
             config.parse_dict(params)
 
         test_nodes = []
-        for i, d in enumerate(config.iter_params()):
-            variant_config = copy.copy(config)
-            variant_config.parse_str("only " + d["name"])
-
-            test_node = TestNode(str(i + 1), variant_config)
-            test_node.regenerate_params()
+        for i, variant in enumerate(config.get_params_gen()):
+            test_node = TestNode(str(i + 1), config.select(variant), variant.get_dict())
             # TODO: consider generator as performance option also for flat and composite nodes
             test_nodes += [test_node]
 
@@ -953,15 +937,13 @@ class TestGraph(object):
             recipe.parse_str(restriction)
         if setup_dict:
             recipe.parse_dict(setup_dict)
-        test_node = TestNode(prefix, recipe)
+        variant = next(recipe.get_params_gen())
+        test_node = TestNode(prefix, recipe.select(variant), variant.get_dict())
         test_node.set_objects_from_net(test_object)
-        test_node.regenerate_params()
+        object_variant = next(test_object.recipe.get_params_gen())
         for vm_name in test_node.params.objects("vms"):
             if test_node.restrs.get(vm_name, "") != "":
-                filtered_objects = TestGraph().get_objects_by_restr(
-                    test_node.restrs[vm_name], subset=[test_object]
-                )
-                if len(filtered_objects) == 0:
+                if not object_variant.matches(test_node.restrs[vm_name]):
                     raise EmptyCartesianProduct(
                         f"{test_node} needs incompatible {vm_name} "
                         f"restriction with {test_object}"
@@ -1566,9 +1548,8 @@ class TestGraph(object):
                     clone_source.prefix + "d" + str(i) if i > 0 else clone_source.prefix
                 )
                 clone_config = copy.copy(clone_source.recipe)
-                child = TestNode(clone_name, clone_config)
+                child = TestNode(clone_name, clone_config, clone_config.get_params())
                 child.set_objects_from_net(clone_source.objects[0])
-                child.regenerate_params()
 
                 state_suffixes = f"_{test_object.key}_{test_object.suffix}"
                 state_suffixes += (

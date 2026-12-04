@@ -377,11 +377,12 @@ class TestNode(Runnable):
         """Use a unique test ID to identify a test node."""
         return TestID(self.prefix, self.params["name"])
 
-    def __init__(self, prefix: str, recipe: Parser) -> None:
+    def __init__(self, prefix: str, recipe: Parser, params: dict = None) -> None:
         """
         Construct a test node (test) for any test objects (vms).
 
         :param recipe: variant parsing recipe for the test node
+        :param params: already evaluated parameters, when available
         """
         super().__init__("avocado-vt", prefix, {})
 
@@ -410,6 +411,8 @@ class TestNode(Runnable):
         self._picked_by_cleanup_nodes = EdgeRegister()
         self._dropped_setup_nodes = EdgeRegister()
         self._dropped_cleanup_nodes = EdgeRegister()
+        if params is not None:
+            self.set_params(params)
 
     def __repr__(self) -> str:
         """Provide a representation of the object."""
@@ -439,7 +442,10 @@ class TestNode(Runnable):
                     config.parse_dict(
                         {"object_suffix": image_suffix, "object_type": "images"}
                     )
-                    image = ImageObject(image_suffix, config)
+                    variant = next(config.get_params_gen())
+                    image = ImageObject(
+                        image_suffix, config.select(variant), variant.get_dict()
+                    )
                     image.composites.append(test_object)
                     self.objects += [image]
 
@@ -1197,7 +1203,15 @@ class TestNode(Runnable):
 
         :param bool verbose: whether to show generated parameter dictionaries
         """
-        self._params_cache = Params(self.recipe.get_params(verbose=verbose))
+        self.set_params(self.recipe.get_params(verbose=verbose))
+
+    def set_params(self, params: dict) -> None:
+        """
+        Initialize node parameters from an already evaluated variant.
+
+        :param params: evaluated node parameters
+        """
+        self._params_cache = Params(params)
         keys = [
             k
             for k in self._params_cache
