@@ -523,8 +523,40 @@ class CartesianObjectTest(Test):
         test_objects = TestGraph.parse_composite_objects("net1", "nets", "")
         object_len = 8
         self.assertEqual(len(test_objects), object_len)
-        for i, test_object in enumerate(test_objects):
-            self.assertEqual(test_object.dict_index, i)
+        names = []
+        with mock.patch(
+            "cartconf.parser.PreDict", side_effect=AssertionError("Repeated traversal")
+        ):
+            for test_object in test_objects:
+                dictionaries = list(test_object.recipe.iter_params())
+                self.assertEqual(len(dictionaries), 1)
+                self.assertEqual(dictionaries[0]["name"], test_object.params["name"])
+                self.assertFalse(hasattr(test_object, "dict_index"))
+                names.append(test_object.params["name"])
+        self.assertEqual(len(set(names)), object_len)
+
+    def test_construct_objects_from_cached_variants(self):
+        """Object construction reuses results and accepts real recipe extensions."""
+        with mock.patch(
+            "virttest.cartgraph.object.TestObject.regenerate_params",
+            side_effect=AssertionError("Repeated evaluation"),
+        ):
+            TestGraph.parse_flat_objects("net1", "nets", unique=True)
+            net = TestGraph.parse_composite_objects("net1", "nets")[1]
+            vm = TestGraph.parse_composite_objects("vm1", "vms")[0]
+            images = TestGraph.parse_components_for_object(vm, "vms")
+        with mock.patch(
+            "cartconf.parser.PreDict", side_effect=AssertionError("Repeated traversal")
+        ):
+            for test_object in [net, vm, *images]:
+                self.assertTrue(test_object.params)
+                self.assertEqual(len(list(test_object.recipe.iter_params())), 1)
+        recipe = copy.copy(net.recipe)
+        recipe.parse_dict({"extra": "later"})
+        dictionaries = list(recipe.iter_params())
+        self.assertEqual(len(dictionaries), 1)
+        self.assertEqual(dictionaries[0]["name"], net.params["name"])
+        self.assertEqual(dictionaries[0]["extra"], "later")
 
     def test_parse_suffix_objects_vms(self):
         """Test for correctly parsed vm objects of all suffices."""
@@ -1041,6 +1073,34 @@ class CartesianNodeTest(Test):
         )
         self.assertRegex(test_node.params["name"], r"leaves.*tutorial2.names.*")
         self.assertEqual(test_node.params["vms"], "vm1")
+
+    def test_construct_nodes_from_cached_variants(self):
+        """Flat and composite nodes keep the result of their first traversal."""
+        flat_net = TestGraph.parse_net_from_object_restrs(
+            "net1", self.config["vm_strs"]
+        )
+        objects = TestGraph.parse_components_for_object(
+            flat_net, "nets", unflatten=True
+        )
+        net = next(item for item in objects if item.key == "nets")
+        with mock.patch(
+            "virttest.cartgraph.node.TestNode.regenerate_params",
+            side_effect=AssertionError("Repeated evaluation"),
+        ):
+            flat = TestGraph.parse_flat_nodes("normal..tutorial1", unique=True)
+            node = TestGraph.parse_node_from_object(net, "normal..tutorial1")
+        with mock.patch(
+            "cartconf.parser.PreDict", side_effect=AssertionError("Repeated traversal")
+        ):
+            for test_node in (flat, node):
+                self.assertEqual(
+                    list(test_node.recipe.iter_params()),
+                    [test_node.recipe.get_params()],
+                )
+                self.assertEqual(
+                    test_node.recipe.get_params()["name"], test_node.params["name"]
+                )
+                self.assertEqual(test_node.uri, test_node.params["name"])
 
     def test_parse_node_from_object(self):
         """Test for a correctly parsed node from an already parsed net object."""

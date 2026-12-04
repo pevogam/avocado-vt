@@ -60,20 +60,19 @@ class TestObject(object):
         """Use unique ID to identify a test object."""
         return self.long_suffix + "-" + self.params["name"]
 
-    def __init__(self, suffix: str, recipe: Parser) -> None:
+    def __init__(self, suffix: str, recipe: Parser, params: dict = None) -> None:
         """
         Construct a test object (vm) for any test nodes (tests).
 
         :param suffix: name of the test object
         :param recipe: variant configuration for the test object
+        :param params: already evaluated parameters, when available
         """
         self.suffix = suffix.split("_")[0]
         self._long_suffix = suffix
         self.recipe = recipe
         self._params_cache: Params = None
         self.restrs = {}
-        # TODO: Cartesian parser needs support for restrictions after join operations
-        self.dict_index = 0
 
         # TODO: integrate these features better
         self.current_state = "unknown"
@@ -82,6 +81,8 @@ class TestObject(object):
         self.components = []
 
         self.key = "objects"
+        if params is not None:
+            self.set_params(params)
 
     def __repr__(self) -> str:
         """Provide a representation of the object."""
@@ -134,10 +135,15 @@ class TestObject(object):
 
         :param verbose: whether to show generated parameter dictionaries
         """
-        generic_params = Params(
-            self.recipe.get_params(dict_index=self.dict_index, verbose=verbose)
-        )
-        self._params_cache = self.object_typed_params(generic_params)
+        self.set_params(self.recipe.get_params(verbose=verbose))
+
+    def set_params(self, params: dict) -> None:
+        """
+        Initialize object parameters from an already evaluated variant.
+
+        :param params: evaluated parameters before object scoping
+        """
+        self._params_cache = self.object_typed_params(Params(params))
         keys = [
             k
             for k in self._params_cache
@@ -161,7 +167,7 @@ class NetObject(TestObject):
 
     component_form = property(fget=component_form)
 
-    def __init__(self, name: str, recipe: Parser) -> None:
+    def __init__(self, name: str, recipe: Parser, params: dict = None) -> None:
         """
         Construct a test object (vm) for any test nodes (tests).
 
@@ -170,12 +176,14 @@ class NetObject(TestObject):
         super().__init__(name, recipe)
         self.key = "nets"
         self.components = []
+        if params is not None:
+            self.set_params(params)
 
 
 class VMObject(TestObject):
     """A VM wrapper for a test object used in one or more test nodes."""
 
-    def __init__(self, name: str, recipe: Parser) -> None:
+    def __init__(self, name: str, recipe: Parser, params: dict = None) -> None:
         """
         Construct a test object (vm) for any test nodes (tests).
 
@@ -184,6 +192,8 @@ class VMObject(TestObject):
         super().__init__(name, recipe)
         self.key = "vms"
         self.components = []
+        if params is not None:
+            self.set_params(params)
 
 
 class ImageObject(TestObject):
@@ -202,7 +212,7 @@ class ImageObject(TestObject):
 
     component_form = property(fget=component_form)
 
-    def __init__(self, name: str, recipe: Parser) -> None:
+    def __init__(self, name: str, recipe: Parser, params: dict = None) -> None:
         """
         Construct a test object (vm) for any test nodes (tests).
 
@@ -210,4 +220,6 @@ class ImageObject(TestObject):
         """
         super().__init__(name, recipe)
         self.key = "images"
+        if params is not None:
+            self.set_params(params)
         self.params["main_vm"] = "none"
