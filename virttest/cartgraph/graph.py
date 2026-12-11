@@ -34,7 +34,6 @@ from __future__ import annotations
 
 import asyncio
 import collections
-import copy
 import itertools
 import logging as log
 import os
@@ -42,7 +41,7 @@ import re
 import time
 from typing import Any, Callable
 
-from cartconf.parser import EmptyCartesianProduct
+from cartconf.parser import EmptyCartesianProduct, Parser
 
 from virttest.utils_params import Params
 
@@ -585,9 +584,7 @@ class TestGraph(object):
         config.parse_str(restriction)
         config.parse_file(param.ovrwrt_file("objects"))
         for variant in config.get_params_gen():
-            test_object = object_class(
-                suffix, config.select(variant), variant.get_dict()
-            )
+            test_object = object_class(suffix, variant)
             # TODO: consider generator as performance option also for flat and composite objects
             test_objects += [test_object]
 
@@ -655,9 +652,7 @@ class TestGraph(object):
         config.parse_str(vm_restriction)
         config.parse_file(param.vms_ovrwrt_file())
         for variant in config.get_params_gen():
-            test_object = object_class(
-                suffix, config.select(variant), variant.get_dict()
-            )
+            test_object = object_class(suffix, variant)
             test_object.update_restrs(component_restrs)
             # apply only_vm restrictions for nets during runtime (after initial parsing)
             if category == "nets":
@@ -794,9 +789,7 @@ class TestGraph(object):
                 config = param.get_parser()
                 config.parse_dict(vm.params.object_params(image_name))
                 variant = next(config.get_params_gen())
-                image = ImageObject(
-                    image_suffix, config.select(variant), variant.get_dict()
-                )
+                image = ImageObject(image_suffix, variant)
                 test_objects.append(image)
                 vm.components.append(image)
                 image.composites.append(vm)
@@ -860,8 +853,9 @@ class TestGraph(object):
         flat_object = flat_objects[0]
         flat_object.update_restrs(object_restrs)
         flat_object_vms = " ".join(list(object_restrs.keys()))
-        flat_object.recipe.parse_dict({"vms": flat_object_vms})
-        flat_object.params["vms"] = flat_object_vms
+        config = Parser.from_params(flat_object.recipe)
+        config.parse_dict({"vms": flat_object_vms})
+        flat_object.set_params(next(config.get_params_gen()))
         return flat_object
 
     @staticmethod
@@ -889,7 +883,7 @@ class TestGraph(object):
 
         test_nodes = []
         for i, variant in enumerate(config.get_params_gen()):
-            test_node = TestNode(str(i + 1), config.select(variant), variant.get_dict())
+            test_node = TestNode(str(i + 1), variant)
             # TODO: consider generator as performance option also for flat and composite nodes
             test_nodes += [test_node]
 
@@ -930,7 +924,7 @@ class TestGraph(object):
 
         setup_dict = params.copy() if params else {}
         setup_dict.update({"nets": test_object.suffix})
-        recipe = copy.copy(test_object.recipe)
+        recipe = Parser.from_params(test_object.recipe)
         recipe.parse_file(param.config_file("sets.cfg"))
         recipe.parse_file(param.tests_ovrwrt_file())
         if restriction:
@@ -938,9 +932,9 @@ class TestGraph(object):
         if setup_dict:
             recipe.parse_dict(setup_dict)
         variant = next(recipe.get_params_gen())
-        test_node = TestNode(prefix, recipe.select(variant), variant.get_dict())
+        test_node = TestNode(prefix, variant)
         test_node.set_objects_from_net(test_object)
-        object_variant = next(test_object.recipe.get_params_gen())
+        object_variant = test_object.recipe
         for vm_name in test_node.params.objects("vms"):
             if test_node.restrs.get(vm_name, "") != "":
                 if not object_variant.matches(test_node.restrs[vm_name]):
@@ -1547,8 +1541,7 @@ class TestGraph(object):
                 clone_name = (
                     clone_source.prefix + "d" + str(i) if i > 0 else clone_source.prefix
                 )
-                clone_config = copy.copy(clone_source.recipe)
-                child = TestNode(clone_name, clone_config, clone_config.get_params())
+                child = TestNode(clone_name, clone_source.recipe)
                 child.set_objects_from_net(clone_source.objects[0])
 
                 state_suffixes = f"_{test_object.key}_{test_object.suffix}"

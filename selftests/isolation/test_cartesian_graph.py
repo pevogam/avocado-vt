@@ -9,7 +9,9 @@ import unittest.mock as mock
 from avocado import Test, skip
 from avocado.core import exceptions
 from avocado.core.suite import TestSuite, resolutions_to_runnables
-from cartconf.parser import EmptyCartesianProduct, Parser
+from cartconf.parser import EmptyCartesianProduct
+from cartconf.parser import Params as CartesianParams
+from cartconf.parser import Parser
 
 # this package is not treated as local folder due to its ad-hoc introduction
 from unittest_utils import DummyStateControl, DummyTestRun
@@ -528,9 +530,10 @@ class CartesianObjectTest(Test):
             "cartconf.parser.PreDict", side_effect=AssertionError("Repeated traversal")
         ):
             for test_object in test_objects:
-                dictionaries = list(test_object.recipe.iter_params())
-                self.assertEqual(len(dictionaries), 1)
-                self.assertEqual(dictionaries[0]["name"], test_object.params["name"])
+                self.assertIsInstance(test_object.recipe, CartesianParams)
+                self.assertEqual(
+                    test_object.recipe.get_dict()["name"], test_object.params["name"]
+                )
                 self.assertFalse(hasattr(test_object, "dict_index"))
                 names.append(test_object.params["name"])
         self.assertEqual(len(set(names)), object_len)
@@ -538,8 +541,8 @@ class CartesianObjectTest(Test):
     def test_construct_objects_from_cached_variants(self):
         """Object construction reuses results and accepts real recipe extensions."""
         with mock.patch(
-            "virttest.cartgraph.object.TestObject.regenerate_params",
-            side_effect=AssertionError("Repeated evaluation"),
+            "cartconf.parser.Parser.select",
+            side_effect=AssertionError("Retained parser selection"),
         ):
             TestGraph.parse_flat_objects("net1", "nets", unique=True)
             net = TestGraph.parse_composite_objects("net1", "nets")[1]
@@ -550,8 +553,14 @@ class CartesianObjectTest(Test):
         ):
             for test_object in [net, vm, *images]:
                 self.assertTrue(test_object.params)
-                self.assertEqual(len(list(test_object.recipe.iter_params())), 1)
-        recipe = copy.copy(net.recipe)
+                self.assertIsInstance(test_object.recipe, CartesianParams)
+                self.assertFalse(
+                    any(
+                        isinstance(value, Parser)
+                        for value in vars(test_object).values()
+                    )
+                )
+        recipe = Parser.from_params(net.recipe)
         recipe.parse_dict({"extra": "later"})
         dictionaries = list(recipe.iter_params())
         self.assertEqual(len(dictionaries), 1)
@@ -768,7 +777,7 @@ class CartesianObjectTest(Test):
             unique=True,
         )
         regenerated_params = test_object.object_typed_params(
-            Params(test_object.recipe.get_params())
+            Params(test_object.recipe.get_dict())
         )
         self.assertEqual(
             len(regenerated_params.keys()),
@@ -823,9 +832,10 @@ class CartesianObjectTest(Test):
             else:
                 self.assertNotIn("else", test_object.restrs)
 
-            test_object.recipe.parse_dict({"only_vm1": "qcow2"})
-            test_object.recipe.parse_dict({"no_vm1": "qcow1"})
-            test_object.regenerate_params()
+            recipe = Parser.from_params(test_object.recipe)
+            recipe.parse_dict({"only_vm1": "qcow2"})
+            recipe.parse_dict({"no_vm1": "qcow1"})
+            test_object.set_params(next(recipe.get_params_gen()))
             self.assertNotIn("only_vm1", test_object.params)
             self.assertNotIn("only_vm2", test_object.params)
             self.assertNotIn("only_vm3", test_object.params)
@@ -1083,22 +1093,18 @@ class CartesianNodeTest(Test):
             flat_net, "nets", unflatten=True
         )
         net = next(item for item in objects if item.key == "nets")
-        with mock.patch(
-            "virttest.cartgraph.node.TestNode.regenerate_params",
-            side_effect=AssertionError("Repeated evaluation"),
-        ):
-            flat = TestGraph.parse_flat_nodes("normal..tutorial1", unique=True)
-            node = TestGraph.parse_node_from_object(net, "normal..tutorial1")
+        flat = TestGraph.parse_flat_nodes("normal..tutorial1", unique=True)
+        node = TestGraph.parse_node_from_object(net, "normal..tutorial1")
         with mock.patch(
             "cartconf.parser.PreDict", side_effect=AssertionError("Repeated traversal")
         ):
             for test_node in (flat, node):
-                self.assertEqual(
-                    list(test_node.recipe.iter_params()),
-                    [test_node.recipe.get_params()],
+                self.assertIsInstance(test_node.recipe, CartesianParams)
+                self.assertFalse(
+                    any(isinstance(value, Parser) for value in vars(test_node).values())
                 )
                 self.assertEqual(
-                    test_node.recipe.get_params()["name"], test_node.params["name"]
+                    test_node.recipe.get_dict()["name"], test_node.params["name"]
                 )
                 self.assertEqual(test_node.uri, test_node.params["name"])
 
@@ -1871,10 +1877,8 @@ class CartesianNodeTest(Test):
             "normal..tutorial1", flat_net, unique=True
         )
 
-        dict_generator = test_node.recipe.iter_params()
-        dict1 = dict_generator.__next__()
-        # parser of test objects must contain exactly one dictionary
-        self.assertRaises(StopIteration, dict_generator.__next__)
+        self.assertIsInstance(test_node.recipe, CartesianParams)
+        dict1 = test_node.recipe.get_dict()
         self.assertEqual(
             len(dict1.keys()),
             len(test_node.params.keys()),
@@ -1923,9 +1927,10 @@ class CartesianNodeTest(Test):
                 self.assertNotIn("vm2", test_node.restrs)
                 self.assertNotIn("vm3", test_node.restrs)
 
-            test_node.recipe.parse_dict({"only_vm1": "qcow2"})
-            test_node.recipe.parse_dict({"no_vm1": "qcow1"})
-            test_node.regenerate_params()
+            recipe = Parser.from_params(test_node.recipe)
+            recipe.parse_dict({"only_vm1": "qcow2"})
+            recipe.parse_dict({"no_vm1": "qcow1"})
+            test_node.set_params(next(recipe.get_params_gen()))
             self.assertNotIn("only_vm1", test_node.params)
             self.assertNotIn("only_vm2", test_node.params)
             self.assertNotIn("only_vm3", test_node.params)
@@ -3421,7 +3426,8 @@ class CartesianGraphTest(Test):
         for child, parent in zip(clones, full_parents):
             if child != clones[0]:
                 self.assertIn("d", child.prefix)
-            self.assertNotEqual(full_node.recipe, child.recipe)
+            self.assertIs(full_node.recipe, child.recipe)
+            self.assertIsNot(full_node.params, child.params)
             # the parametrization of clones is still already covered at the next scope
             self.assertIn(parent, child.setup_nodes)
             self.assertIn(child, parent.cleanup_nodes)
@@ -3443,7 +3449,8 @@ class CartesianGraphTest(Test):
         for child, parent in zip(grandchild.cloned_nodes, clones):
             if child != grandchild.cloned_nodes[0]:
                 self.assertIn("d", child.prefix)
-            self.assertNotEqual(grandchild.recipe, child.recipe)
+            self.assertIs(grandchild.recipe, child.recipe)
+            self.assertIsNot(grandchild.params, child.params)
             self.assertEqual(len(set(child.setup_nodes) - set(clones)), 0)
             self.assertEqual(
                 len(set(parent.cleanup_nodes) - set(grandchild.cloned_nodes)), 0

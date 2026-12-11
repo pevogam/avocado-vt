@@ -38,7 +38,7 @@ from aexpect import remote_door as door
 from aexpect.exceptions import ShellCmdError
 from avocado.core.nrunner.runnable import Runnable
 from avocado.core.test_id import TestID
-from cartconf.parser import Parser
+from cartconf.parser import Params as CartesianParams
 
 from virttest.utils_params import Params
 
@@ -226,7 +226,7 @@ class TestNode(Runnable):
     def params(self) -> Params:
         """Parameters (cache) property."""
         if self._params_cache is None:
-            self.regenerate_params()
+            self.set_params(self.recipe)
         return self._params_cache
 
     @property
@@ -377,12 +377,11 @@ class TestNode(Runnable):
         """Use a unique test ID to identify a test node."""
         return TestID(self.prefix, self.params["name"])
 
-    def __init__(self, prefix: str, recipe: Parser, params: dict = None) -> None:
+    def __init__(self, prefix: str, recipe: CartesianParams) -> None:
         """
         Construct a test node (test) for any test objects (vms).
 
-        :param recipe: variant parsing recipe for the test node
-        :param params: already evaluated parameters, when available
+        :param recipe: selected CartConf parameters for the test node
         """
         super().__init__("avocado-vt", prefix, {})
 
@@ -411,8 +410,8 @@ class TestNode(Runnable):
         self._picked_by_cleanup_nodes = EdgeRegister()
         self._dropped_setup_nodes = EdgeRegister()
         self._dropped_cleanup_nodes = EdgeRegister()
-        if params is not None:
-            self.set_params(params)
+        if recipe is not None:
+            self.set_params(recipe)
 
     def __repr__(self) -> str:
         """Provide a representation of the object."""
@@ -443,9 +442,7 @@ class TestNode(Runnable):
                         {"object_suffix": image_suffix, "object_type": "images"}
                     )
                     variant = next(config.get_params_gen())
-                    image = ImageObject(
-                        image_suffix, config.select(variant), variant.get_dict()
-                    )
+                    image = ImageObject(image_suffix, variant)
                     image.composites.append(test_object)
                     self.objects += [image]
 
@@ -1197,21 +1194,14 @@ class TestNode(Runnable):
                 if restriction.rstrip() not in self.restrs[suffix].splitlines():
                     self.restrs[suffix] += restriction
 
-    def regenerate_params(self, verbose: bool = False) -> None:
-        """
-        Regenerate all parameters from the current parser snapshot.
-
-        :param bool verbose: whether to show generated parameter dictionaries
-        """
-        self.set_params(self.recipe.get_params(verbose=verbose))
-
-    def set_params(self, params: dict) -> None:
+    def set_params(self, recipe: CartesianParams) -> None:
         """
         Initialize node parameters from an already evaluated variant.
 
-        :param params: evaluated node parameters
+        :param recipe: selected node parameters
         """
-        self._params_cache = Params(params)
+        self.recipe = recipe
+        self._params_cache = Params(recipe.get_dict())
         keys = [
             k
             for k in self._params_cache
