@@ -30,7 +30,7 @@ from __future__ import annotations
 
 import logging
 
-from cartconf.parser import Parser
+from cartconf.parser import Params as CartesianParams
 
 from virttest.utils_params import Params
 
@@ -42,7 +42,7 @@ class TestObject(object):
     def params(self) -> Params:
         """Parameters (cache) property."""
         if self._params_cache is None:
-            self.regenerate_params()
+            self.set_params(self.recipe)
         return self._params_cache
 
     @property
@@ -60,13 +60,12 @@ class TestObject(object):
         """Use unique ID to identify a test object."""
         return self.long_suffix + "-" + self.params["name"]
 
-    def __init__(self, suffix: str, recipe: Parser, params: dict = None) -> None:
+    def __init__(self, suffix: str, recipe: CartesianParams) -> None:
         """
         Construct a test object (vm) for any test nodes (tests).
 
         :param suffix: name of the test object
-        :param recipe: variant configuration for the test object
-        :param params: already evaluated parameters, when available
+        :param recipe: selected CartConf parameters for the test object
         """
         self.suffix = suffix.split("_")[0]
         self._long_suffix = suffix
@@ -81,8 +80,6 @@ class TestObject(object):
         self.components = []
 
         self.key = "objects"
-        if params is not None:
-            self.set_params(params)
 
     def __repr__(self) -> str:
         """Provide a representation of the object."""
@@ -129,21 +126,14 @@ class TestObject(object):
                 if restriction.rstrip() not in self.restrs[suffix].splitlines():
                     self.restrs[suffix] += restriction
 
-    def regenerate_params(self, verbose: bool = False) -> None:
-        """
-        Regenerate all parameters from the current parser snapshot.
-
-        :param verbose: whether to show generated parameter dictionaries
-        """
-        self.set_params(self.recipe.get_params(verbose=verbose))
-
-    def set_params(self, params: dict) -> None:
+    def set_params(self, recipe: CartesianParams) -> None:
         """
         Initialize object parameters from an already evaluated variant.
 
-        :param params: evaluated parameters before object scoping
+        :param recipe: selected parameters before object scoping
         """
-        self._params_cache = self.object_typed_params(Params(params))
+        self.recipe = recipe
+        self._params_cache = self.object_typed_params(Params(recipe.get_dict()))
         keys = [
             k
             for k in self._params_cache
@@ -167,7 +157,7 @@ class NetObject(TestObject):
 
     component_form = property(fget=component_form)
 
-    def __init__(self, name: str, recipe: Parser, params: dict = None) -> None:
+    def __init__(self, name: str, recipe: CartesianParams) -> None:
         """
         Construct a test object (vm) for any test nodes (tests).
 
@@ -176,14 +166,14 @@ class NetObject(TestObject):
         super().__init__(name, recipe)
         self.key = "nets"
         self.components = []
-        if params is not None:
-            self.set_params(params)
+        if recipe is not None:
+            self.set_params(recipe)
 
 
 class VMObject(TestObject):
     """A VM wrapper for a test object used in one or more test nodes."""
 
-    def __init__(self, name: str, recipe: Parser, params: dict = None) -> None:
+    def __init__(self, name: str, recipe: CartesianParams) -> None:
         """
         Construct a test object (vm) for any test nodes (tests).
 
@@ -192,8 +182,8 @@ class VMObject(TestObject):
         super().__init__(name, recipe)
         self.key = "vms"
         self.components = []
-        if params is not None:
-            self.set_params(params)
+        if recipe is not None:
+            self.set_params(recipe)
 
 
 class ImageObject(TestObject):
@@ -212,7 +202,7 @@ class ImageObject(TestObject):
 
     component_form = property(fget=component_form)
 
-    def __init__(self, name: str, recipe: Parser, params: dict = None) -> None:
+    def __init__(self, name: str, recipe: CartesianParams) -> None:
         """
         Construct a test object (vm) for any test nodes (tests).
 
@@ -220,6 +210,6 @@ class ImageObject(TestObject):
         """
         super().__init__(name, recipe)
         self.key = "images"
-        if params is not None:
-            self.set_params(params)
+        if recipe is not None:
+            self.set_params(recipe)
         self.params["main_vm"] = "none"
